@@ -1,3 +1,10 @@
+-- ⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹ 𝖋𝖎𝖑𝖊 nvim/lua/plugins/code/claudecode.lua ⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹
+--  ⢰⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣷  pluttan@dotfiles
+--  ⢸⡏⠉⣩⡉⠉⠉⠉⠉⠉⠉⢹⣿
+--  ⢸⡇⠀⠙⢿⣦⠀⠀⠀⠀⠀⢸⣿  \file   nvim/lua/plugins/code/claudecode.lua
+--  ⢸⡇⠀⢴⠟⠁⢠⣤⣤⣤⡄⢸⣿  \brief  Claude Code panel at the bottom; claudecode splits only left or right, Snacks places it
+--  ⠸⣷⣶⣶⣶⣶⣶⣶⣶⣶⣶⣾⡿  \date   28.02.2026, 19.12.2026
+
 return {
 	"coder/claudecode.nvim",
 	lazy = false,
@@ -6,9 +13,10 @@ return {
 	},
 	opts = {
 		terminal = {
-			split_side = "bottom",
-			split_height_percentage = 0.30,
 			snacks_win_opts = {
+				position = "bottom",
+				height = 0.30,
+				width = 0,
 				wo = {
 					winblend = 0,
 					winhighlight = "Normal:Normal,NormalFloat:Normal,FloatBorder:Normal",
@@ -31,3 +39,5 @@ return {
 		{ "<leader>ad", "<cmd>ClaudeCodeDiffDeny<cr>", desc = "Deny diff" },
 	},
 }
+
+-- ⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹ 𝖊𝖓𝖉 𝖋𝖎𝖑𝖊 nvim/lua/plugins/code/claudecode.lua ⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹⊹
