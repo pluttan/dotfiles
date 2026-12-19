@@ -1,0 +1,11 @@
+name: kittywall
+brief: One wallpaper for kitty, the desktop, Telegram and VS Code
+author: pluttan <pluttan@ya.ru>
+icon: material-symbols:wallpaper
+icon_source: Material Symbols by Google, Apache-2.0
+art: |
+  ⣾⠛⠛⠛⠃⠘⠛⠛⠛⣷
+  ⣿⠀⠀⠀⠀⠀⢶⡆⠀⣿
+  ⣉⠀⠀⡀⠀⢀⣄⠀⠀⣉
+  ⣿⠀⣴⣿⣤⣾⣿⣦⠀⣿
+  ⢿⣤⣤⣤⡄⢠⣤⣤⣤⡿

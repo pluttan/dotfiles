@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Runs kittywall-vscode sync when kittywall changes the picture or its measured brightness. -->
+<!-- StartInterval catches a missed file event and reports a patch lost after a VS Code update. -->
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>com.pluttan.kittywall-vscode</string>
+    <key>ProgramArguments</key>
+    <array><string>HOME_PLACEHOLDER/.local/bin/kittywall-vscode</string><string>sync</string></array>
+    <key>WatchPaths</key>
+    <array>
+        <string>HOME_PLACEHOLDER/.local/share/kittywall</string>
+        <string>HOME_PLACEHOLDER/.local/share/kittywall/luma</string>
+    </array>
+    <key>RunAtLoad</key><true/>
+    <key>StartInterval</key><integer>900</integer>
+    <key>ProcessType</key><string>Background</string>
+    <key>StandardErrorPath</key><string>HOME_PLACEHOLDER/Library/Logs/kittywall-vscode.err</string>
+</dict>
+</plist>
