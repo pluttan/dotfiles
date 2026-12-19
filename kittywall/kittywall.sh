@@ -40,6 +40,9 @@
 #   kittywall.sh info      что сейчас на фоне
 #   kittywall.sh tg-restore  вернуть Telegram его исходный фон
 #   kittywall.sh tg-refresh  перезапустить Telegram, если он не видел новый фон
+#   kittywall.sh black     чёрный фон везде или назад к картинке (сочетание клавиш в Фокусе)
+#   kittywall.sh focus F   фото сессии Фокуса F на всех фонах, пока идёт сессия
+#   kittywall.sh focus-off после сессии назад к картинке из истории
 # Signed: pluttan
 
 # kitty запускает скрипт с локалью пользователя, а в ru_RU awk пишет дробь
@@ -58,6 +61,18 @@ TG_BACKUP="$STATE/tg-backup"
 # Не чаще раза в TG_RESTART_EVERY секунд Telegram перезапускается, чтобы
 # увидеть новый фон.
 TG_RESTART_EVERY=3600
+# Фокус кладёт в OVERRIDE путь к фото своей сессии. Пока файл есть, на всех
+# фонах стоит это фото, а auto не ставит новых картинок.
+OVERRIDE="$STATE/override"
+# Пока есть BLACK, все фоны чёрные. Его включает и выключает kittywall black.
+BLACK="$STATE/black"
+# Обои стола WallpaperAgent применяет через 20–40 секунд после вызова. Запрос
+# к обоям в это время держит главный поток Dock, и свайп между столами стоит.
+# Поэтому между установками обоев проходит не меньше DESKTOP_GAP секунд.
+DESKTOP_GAP=60
+# focuslock space говорит, что открыто на главном экране: рабочий стол или
+# программа во весь экран. Обои меняются только у открытого стола.
+FOCUSLOCK=/usr/local/bin/focuslock
 API=https://wallhaven.cc/api/v1/search
 # У anime в SFW-выдаче остаётся фансервис — его теги исключаются из запроса.
 NO_ECCHI='-ecchi -cleavage -bikini -swimwear -lingerie -panties -underwear -thighs -stockings -boobs -ass -"big boobs" -"thigh-highs" -pantyhose -"bunny girl" -"no bra" -sideboob -underboob'
@@ -208,15 +223,42 @@ retint() {
 }
 
 # Обои рабочего стола — картинка $1 на все экраны (на тех Spaces, что сейчас
-# открыты). macOS кеширует обои по пути файла, поэтому каждый раз новое имя,
-# а прошлые файлы удаляются. NSWorkspace, в отличие от System Events, не
-# требует разрешения на управление другими программами.
+# открыты). macOS кеширует обои по пути файла, поэтому каждый раз новое имя.
+# Сама установка идёт в фоне через desktop_wait: она ждёт паузу DESKTOP_GAP и
+# открытый рабочий стол. Нажатия подряд дают одну установку последней картинки.
 desktop() {
     local file
     mkdir -p "$STATE/desktop"
     file="$STATE/desktop/$(date +%s)-$RANDOM.png"
     cp "$1" "$file" || return
-    osascript -l JavaScript - "$file" >/dev/null 2>&1 <<'EOF'
+    echo "$file" > "$STATE/desktop-want"
+    nohup /bin/bash "$0" desktop-wait >/dev/null 2>&1 &
+}
+
+# Ставит обои из desktop-want, когда прошла пауза после прошлой установки и на
+# главном экране рабочий стол, а не программа во весь экран. Второй экземпляр
+# сразу выходит. NSWorkspace, в отличие от System Events, не требует
+# разрешения на управление другими программами.
+desktop_wait() {
+    local want applied last now
+    find "$STATE/desklock" -maxdepth 0 -mmin +240 -exec rmdir {} \; 2>/dev/null
+    mkdir "$STATE/desklock" 2>/dev/null || return 0
+    trap 'rmdir "$STATE/desklock" 2>/dev/null' EXIT
+    while :; do
+        want=$(cat "$STATE/desktop-want" 2>/dev/null)
+        applied=$(cat "$STATE/desktop-done" 2>/dev/null)
+        [ -n "$want" ] && [ "$want" != "$applied" ] && [ -f "$want" ] || break
+        last=$(stat -f %m "$STATE/desktop-done" 2>/dev/null || echo 0)
+        now=$(date +%s)
+        if [ $(( now - last )) -lt "$DESKTOP_GAP" ]; then
+            sleep $(( DESKTOP_GAP - now + last ))
+            continue
+        fi
+        if [ -x "$FOCUSLOCK" ] && [ "$("$FOCUSLOCK" space 2>/dev/null)" = fullscreen ]; then
+            sleep 5
+            continue
+        fi
+        osascript -l JavaScript - "$want" >/dev/null 2>&1 <<'EOF'
 ObjC.import("AppKit");
 function run(argv) {
     var url = $.NSURL.fileURLWithPath(argv[0]);
@@ -225,7 +267,9 @@ function run(argv) {
         $.NSWorkspace.sharedWorkspace.setDesktopImageURLForScreenOptionsError(url, screens.objectAtIndex(i), $({}), null);
 }
 EOF
-    find "$STATE/desktop" -type f ! -path "$file" -delete
+        echo "$want" > "$STATE/desktop-done"
+        find "$STATE/desktop" -type f ! -path "$want" -delete
+    done
 }
 
 # Фон чатов Telegram — картинка $1. Команды или API для локальной смены фона
@@ -349,22 +393,81 @@ EOF
     open -g -b ru.keepcoder.Telegram
 }
 
-# Отправить картинку из истории под номером $1 во все kitty.
+# Сделать картинку из истории под номером $1 текущей и показать её.
 show() {
-    cp "$(slot "$1").png" "$CURRENT.tmp" && mv "$CURRENT.tmp" "$CURRENT" || return 1
+    [ -f "$(slot "$1").png" ] || return 1
     echo "$1" > "$STATE/pos"
     # Яркость считается один раз и лежит рядом с картинкой в истории.
-    [ -s "$(slot "$1").luma" ] || measure "$CURRENT" | cut -d' ' -f1 > "$(slot "$1").luma"
-    cp "$(slot "$1").luma" "$STATE/luma" 2>/dev/null || rm -f "$STATE/luma"
+    [ -s "$(slot "$1").luma" ] || measure "$(slot "$1").png" | cut -d' ' -f1 > "$(slot "$1").luma"
+    paint
+}
+
+# Чёрная картинка 64×64 для режима BLACK, пишется один раз.
+black_png() {
+    [ -s "$STATE/black.png" ] || /usr/bin/python3 -c '
+import struct, sys, zlib
+w = h = 64
+raw = b"".join(b"\x00" + b"\x00\x00\x00" * w for _ in range(h))
+def chunk(kind, data):
+    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xffffffff)
+png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+png += chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+open(sys.argv[1], "wb").write(png)
+' "$STATE/black.png"
+    echo "$STATE/black.png"
+}
+
+# Отправить во все фоны то, что должно стоять сейчас: чёрную картинку в
+# режиме BLACK, фото Фокуса во время сессии, иначе текущую из истории. Фон
+# kitty, обои стола и фон Telegram получают одну картинку, VS Code берёт её из
+# CURRENT сам.
+paint() {
+    local src luma
+    if [ -e "$BLACK" ]; then
+        src=$(black_png)
+        luma=0
+    elif [ -s "$OVERRIDE" ] && [ -f "$STATE/override.png" ]; then
+        src="$STATE/override.png"
+        luma=$(cat "$STATE/override.luma" 2>/dev/null)
+    else
+        src="$(slot "$(pos)").png"
+        luma=$(cat "$(slot "$(pos)").luma" 2>/dev/null)
+    fi
+    [ -f "$src" ] || return 1
+    cp "$src" "$CURRENT.tmp" && mv "$CURRENT.tmp" "$CURRENT" || return 1
+    if [ -n "$luma" ]; then echo "$luma" > "$STATE/luma"; else rm -f "$STATE/luma"; fi
     # Сперва новый tint, потом картинка: яркая не мелькнёт со старым.
     retint
     for sock in /tmp/kitty-sock-*; do
         [ -S "$sock" ] || continue
         "$KITTY" @ --to "unix:$sock" set-background-image --all --configured "$CURRENT" 2>/dev/null
     done
-    desktop "$CURRENT" &
+    desktop "$CURRENT"
     telegram "$CURRENT" &
     TG_PID=$!
+}
+
+# Фото сессии Фокуса $1 на все фоны. Повтор с тем же файлом ничего не делает.
+focus() {
+    [ -f "$1" ] || { echo "нет файла $1" >&2; return 1; }
+    [ "$(cat "$OVERRIDE" 2>/dev/null)" = "$1" ] && return 0
+    sips -s format png -Z 2560 "$1" --out "$STATE/override.png" >/dev/null 2>&1 || return 1
+    measure "$STATE/override.png" | cut -d' ' -f1 > "$STATE/override.luma"
+    echo "$1" > "$OVERRIDE"
+    paint
+}
+
+# Конец сессии: назад к картинке из истории.
+focus_off() {
+    [ -e "$OVERRIDE" ] || return 0
+    rm -f "$OVERRIDE" "$STATE/override.png" "$STATE/override.luma"
+    paint
+}
+
+# Чёрный фон везде или назад: то же сочетание включает и выключает.
+black() {
+    if [ -e "$BLACK" ]; then rm -f "$BLACK"; else touch "$BLACK"; fi
+    paint
 }
 
 # Скачать с wallhaven одну непоказанную картинку в $1.png, рядом $1.txt
@@ -524,7 +627,7 @@ keep() {
 mkdir -p "$HISTORY" "$QUEUE"
 # Нажатия подряд не должны менять фон разом: второе ждёт первое. Докачка
 # очереди идёт мимо этого замка, у неё свой.
-if [ "$1" != fill ] && [ "$1" != info ] && [ "$1" != tg-restore ]; then
+if [ "$1" != fill ] && [ "$1" != info ] && [ "$1" != tg-restore ] && [ "$1" != desktop-wait ]; then
     for _ in $(seq 100); do mkdir "$STATE/lock" 2>/dev/null && break; sleep 0.3; done
     trap 'rmdir "$STATE/lock" 2>/dev/null' EXIT
 fi
@@ -533,7 +636,13 @@ touch "$STATE/seen"
 
 case "$1" in
     # Сперва дождаться фоновой подмены фона Telegram из show().
-    auto) fresh; [ -n "$TG_PID" ] && wait "$TG_PID"; tg_refresh ;;
+    auto)
+        # Фото сессии или чёрный фон держатся до конца: только докачать очередь.
+        if [ -e "$BLACK" ] || [ -s "$OVERRIDE" ]; then
+            nohup /bin/bash "$0" fill >/dev/null 2>&1 &
+        else
+            fresh; [ -n "$TG_PID" ] && wait "$TG_PID"; tg_refresh
+        fi ;;
     next) next ;;
     prev) prev ;;
     brighter) target "-$TINT_STEP" ;;
@@ -543,9 +652,13 @@ case "$1" in
     fill) fill ;;
     tg-restore) tg_restore ;;
     tg-refresh) tg_refresh ;;
+    black) black ;;
+    focus) focus "$2" ;;
+    focus-off) focus_off ;;
+    desktop-wait) desktop_wait ;;
     info)
         echo "$(cat "$(slot "$(pos)").txt" 2>/dev/null)  [$(pos) из $(last)]"
         echo "яркость картинки $(cat "$STATE/luma" 2>/dev/null), цель $(cat "$STATE/target" 2>/dev/null || echo "$TARGET_DEFAULT"), $(cat "$TINT_CONF")"
         echo "в очереди: $(ls "$QUEUE" | grep -c '\.png$'), показано с wallhaven: $(wc -l < "$STATE/seen")" ;;
-    *) echo "usage: $0 auto|next|prev|brighter|darker|keep|dislike|fill|info|tg-restore|tg-refresh" >&2; exit 1 ;;
+    *) echo "usage: $0 auto|next|prev|brighter|darker|keep|dislike|fill|info|tg-restore|tg-refresh|black|focus F|focus-off" >&2; exit 1 ;;
 esac
