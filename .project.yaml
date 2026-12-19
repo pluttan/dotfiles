@@ -1,0 +1,11 @@
+name: dotfiles
+brief: Shell, editor and terminal configs shared by the Mac and Linux machines
+author: pluttan <pluttan@ya.ru>
+icon: material-symbols:terminal
+icon_source: Material Symbols by Google, Apache-2.0
+art: |
+  ⢰⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣷
+  ⢸⡏⠉⣩⡉⠉⠉⠉⠉⠉⠉⢹⣿
+  ⢸⡇⠀⠙⢿⣦⠀⠀⠀⠀⠀⢸⣿
+  ⢸⡇⠀⢴⠟⠁⢠⣤⣤⣤⡄⢸⣿
+  ⠸⣷⣶⣶⣶⣶⣶⣶⣶⣶⣶⣾⡿
