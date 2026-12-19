@@ -39,6 +39,15 @@ vm() {
         pluttan@157.22.189.111 -- ssh -t -o ConnectTimeout=8 vpnvm 'tmux attach 2>/dev/null || tmux new'
 }
 
+# Запасной вход без mosh: голый ssh, при пропаже сети сессия рвётся.
+# Через публичный форвард pcomp, затем по локальному линку до vpnvm и tmux.
+# Привязка к en0 обходит туннель Karing, где ssh к форварду зависал.
+vmssh() {
+    command ssh -t -o ConnectTimeout=8 \
+        -o 'ProxyCommand=/usr/bin/nc -b en0 -G 8 %h %p' \
+        pcomp-mosh "ssh -t -o ConnectTimeout=8 vpnvm 'tmux attach 2>/dev/null || tmux new'"
+}
+
 # ssh ilo: консоль iLO 3 сервера devlab. Системный ssh 10.x не умеет DSA,
 # поэтому этот хост обслуживает старый клиент OpenSSH 9.9 через ~/.local/bin/ilo.
 ssh() {
