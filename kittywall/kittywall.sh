@@ -41,7 +41,8 @@
 #   kittywall.sh tg-restore  вернуть Telegram его исходный фон
 #   kittywall.sh tg-refresh  перезапустить Telegram, если он не видел новый фон
 #   kittywall.sh black     чёрный фон везде или назад к картинке (сочетание клавиш в Фокусе)
-#   kittywall.sh focus F   фото сессии Фокуса F на всех фонах, пока идёт сессия
+#   kittywall.sh focus     сессия Фокуса: сразу и при каждой смене картинка из лайков
+#   kittywall.sh focus F   фото F на всех фонах, пока идёт сессия
 #   kittywall.sh focus-off после сессии назад к картинке из истории
 # Signed: pluttan
 
@@ -61,8 +62,10 @@ TG_BACKUP="$STATE/tg-backup"
 # Не чаще раза в TG_RESTART_EVERY секунд Telegram перезапускается, чтобы
 # увидеть новый фон.
 TG_RESTART_EVERY=3600
-# Фокус кладёт в OVERRIDE путь к фото своей сессии. Пока файл есть, на всех
-# фонах стоит это фото, а auto не ставит новых картинок.
+# Фокус кладёт в OVERRIDE слово liked или путь к фото своей сессии. Пока файл
+# есть, auto не ставит картинок с wallhaven. При liked каждая смена берёт
+# случайную картинку из лайков (POOL), при пути на всех фонах стоит это фото.
+# Картинка сессии лежит в override.png, её исходный файл в override.src.
 OVERRIDE="$STATE/override"
 # Пока есть BLACK, все фоны чёрные. Его включает и выключает kittywall black.
 BLACK="$STATE/black"
@@ -162,14 +165,18 @@ pick_local() {
     echo "$pick"
 }
 
+# Случайная картинка из пула лайков, только не файл $1. Пул пуст — ничего.
+liked_any() {
+    [ -d "$POOL" ] || return
+    find "$POOL" -maxdepth 1 -type f \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' \) |
+        grep -vxF "${1:-//}" | awk -v n=$RANDOM 'NR == 1 {srand(n)} {a[NR] = $0} END {if (NR) print a[int(rand() * NR) + 1]}'
+}
+
 # В LIKED_SHARE процентах случаев — случайная лайкнутая из пула, только не та,
 # что сейчас на экране. Иначе ничего.
 pick_liked() {
-    local now
-    [ -d "$POOL" ] && [ $(( RANDOM % 100 )) -lt "$LIKED_SHARE" ] || return
-    now=$(cut -d' ' -f2 "$(slot "$(pos)").txt" 2>/dev/null)
-    find "$POOL" -maxdepth 1 -type f \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' \) |
-        grep -vxF "$now" | awk -v n=$RANDOM 'NR == 1 {srand(n)} {a[NR] = $0} END {if (NR) print a[int(rand() * NR) + 1]}'
+    [ $(( RANDOM % 100 )) -lt "$LIKED_SHARE" ] || return
+    liked_any "$(cut -d' ' -f2 "$(slot "$(pos)").txt" 2>/dev/null)"
 }
 
 # Номер текущей картинки в истории и последний номер (0, если истории нет).
@@ -447,12 +454,37 @@ paint() {
     TG_PID=$!
 }
 
-# Фото сессии Фокуса $1 на все фоны. Повтор с тем же файлом ничего не делает.
+liked_mode() { [ "$(cat "$OVERRIDE" 2>/dev/null)" = liked ]; }
+
+# Смена в сессии Фокуса: случайная картинка из лайков, только не та, что сейчас
+# на фоне. В пуле одна картинка — она же. Пула нет — на фоне остаётся прежнее.
+liked_turn() {
+    local file
+    file=$(liked_any "$(cat "$STATE/override.src" 2>/dev/null)")
+    [ -n "$file" ] || file=$(liked_any)
+    [ -n "$file" ] || return 1
+    sips -s format png -Z 2560 "$file" --out "$STATE/override.png" >/dev/null 2>&1 || return 1
+    measure "$STATE/override.png" | cut -d' ' -f1 > "$STATE/override.luma"
+    echo "$file" > "$STATE/override.src"
+    paint
+}
+
+# Начало сессии Фокуса. Без файла — сразу картинка из лайков, дальше их меняет
+# auto. С файлом $1 — это фото на все фоны до конца сессии. Повтор того же
+# вызова ничего не меняет: приложение зовёт focus и после своего перезапуска.
 focus() {
+    if [ -z "$1" ]; then
+        liked_mode && return 0
+        echo liked > "$OVERRIDE"
+        rm -f "$STATE/override.png" "$STATE/override.luma" "$STATE/override.src"
+        liked_turn || paint
+        return 0
+    fi
     [ -f "$1" ] || { echo "нет файла $1" >&2; return 1; }
     [ "$(cat "$OVERRIDE" 2>/dev/null)" = "$1" ] && return 0
     sips -s format png -Z 2560 "$1" --out "$STATE/override.png" >/dev/null 2>&1 || return 1
     measure "$STATE/override.png" | cut -d' ' -f1 > "$STATE/override.luma"
+    rm -f "$STATE/override.src"
     echo "$1" > "$OVERRIDE"
     paint
 }
@@ -460,7 +492,7 @@ focus() {
 # Конец сессии: назад к картинке из истории.
 focus_off() {
     [ -e "$OVERRIDE" ] || return 0
-    rm -f "$OVERRIDE" "$STATE/override.png" "$STATE/override.luma"
+    rm -f "$OVERRIDE" "$STATE/override.png" "$STATE/override.luma" "$STATE/override.src"
     paint
 }
 
@@ -560,12 +592,15 @@ near() {
 
 next() {
     local n
+    if liked_mode; then liked_turn; return; fi
     n=$(near "$(pos)" next)
     if [ -n "$n" ]; then show "$n"; else fresh; fi
 }
 
 prev() {
     local n
+    # В сессии Фокуса назад не листается: истории лайков нет.
+    liked_mode && return 0
     n=$(near "$(pos)" prev)
     [ -n "$n" ] && show "$n"
 }
@@ -596,7 +631,15 @@ notify() {
 }
 
 dislike() {
-    local n id url
+    local n id url src
+    # В сессии Фокуса дизлайк убирает из лайков картинку на фоне.
+    if liked_mode; then
+        src=$(cat "$STATE/override.src" 2>/dev/null)
+        case "$src" in "$POOL"/*) rm -f "${src:?}" ;; esac
+        notify "дизлайк: убрал из лайков"
+        liked_turn
+        return
+    fi
     n=$(pos)
     read -r id url _ < "$(slot "$n").txt"
     case "$id" in
@@ -611,6 +654,7 @@ dislike() {
 
 keep() {
     local id url msg
+    if liked_mode; then notify "уже в лайках"; return; fi
     read -r id url _ < "$(slot "$(pos)").txt"
     if [ "$id" = local ] || [ "$id" = liked ] || [ -f "$POOL/$id.png" ]; then
         msg="уже в лайках"
@@ -637,8 +681,16 @@ touch "$STATE/seen"
 case "$1" in
     # Сперва дождаться фоновой подмены фона Telegram из show().
     auto)
-        # Фото сессии или чёрный фон держатся до конца: только докачать очередь.
-        if [ -e "$BLACK" ] || [ -s "$OVERRIDE" ]; then
+        # Чёрный фон или фото сессии держатся до конца: только докачать очередь.
+        # В сессии с лайками — следующая картинка из лайков. Telegram в сессии
+        # спит, поэтому его не перезапускаем.
+        # Картинка моложе 10 минут остаётся: сессия только что началась или её
+        # сменили руками.
+        if liked_mode && [ ! -e "$BLACK" ]; then
+            [ -n "$(find "$STATE/override.src" -mmin -10 2>/dev/null)" ] || liked_turn
+            [ -n "$TG_PID" ] && wait "$TG_PID"
+            nohup /bin/bash "$0" fill >/dev/null 2>&1 &
+        elif [ -e "$BLACK" ] || [ -s "$OVERRIDE" ]; then
             nohup /bin/bash "$0" fill >/dev/null 2>&1 &
         else
             fresh; [ -n "$TG_PID" ] && wait "$TG_PID"; tg_refresh
@@ -658,7 +710,8 @@ case "$1" in
     desktop-wait) desktop_wait ;;
     info)
         echo "$(cat "$(slot "$(pos)").txt" 2>/dev/null)  [$(pos) из $(last)]"
+        [ -s "$OVERRIDE" ] && echo "сессия Фокуса: $(cat "$OVERRIDE"), на фоне $(cat "$STATE/override.src" 2>/dev/null || cat "$OVERRIDE")"
         echo "яркость картинки $(cat "$STATE/luma" 2>/dev/null), цель $(cat "$STATE/target" 2>/dev/null || echo "$TARGET_DEFAULT"), $(cat "$TINT_CONF")"
         echo "в очереди: $(ls "$QUEUE" | grep -c '\.png$'), показано с wallhaven: $(wc -l < "$STATE/seen")" ;;
-    *) echo "usage: $0 auto|next|prev|brighter|darker|keep|dislike|fill|info|tg-restore|tg-refresh|black|focus F|focus-off" >&2; exit 1 ;;
+    *) echo "usage: $0 auto|next|prev|brighter|darker|keep|dislike|fill|info|tg-restore|tg-refresh|black|focus [F]|focus-off" >&2; exit 1 ;;
 esac
