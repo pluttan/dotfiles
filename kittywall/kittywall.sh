@@ -52,6 +52,9 @@ export LC_ALL=C
 
 POOL=/Volumes/pr/dotfiles/kitty/wallpapers
 STATE="$HOME/.local/share/kittywall"
+# Вторая папка лайков на основном диске: на томе POOL мало места. Имена без
+# пробелов, их ждёт история.
+LIKED_MORE="$STATE/liked"
 HISTORY="$STATE/history"
 QUEUE="$STATE/queue"
 CURRENT="$STATE/current.png"
@@ -155,8 +158,7 @@ if data:
 # Следующая по кругу картинка из своего пула.
 pick_local() {
     local files last pick
-    [ -d "$POOL" ] || return
-    files=$(find "$POOL" -maxdepth 1 -type f \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' \) | sort)
+    files=$(liked_files | sort)
     [ -n "$files" ] || return
     last=$(cat "$STATE/last-local" 2>/dev/null)
     pick=$(printf '%s\n' "$files" | awk -v last="$last" 'found {print; exit} $0 == last {found = 1}')
@@ -165,10 +167,14 @@ pick_local() {
     echo "$pick"
 }
 
+# Все лайки из обеих папок, по файлу на строку.
+liked_files() {
+    find "$POOL" "$LIKED_MORE" -maxdepth 1 -type f \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' \) 2>/dev/null
+}
+
 # Случайная картинка из пула лайков, только не файл $1. Пул пуст — ничего.
 liked_any() {
-    [ -d "$POOL" ] || return
-    find "$POOL" -maxdepth 1 -type f \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' \) |
+    liked_files |
         grep -vxF "${1:-//}" | awk -v n=$RANDOM 'NR == 1 {srand(n)} {a[NR] = $0} END {if (NR) print a[int(rand() * NR) + 1]}'
 }
 
@@ -635,7 +641,7 @@ dislike() {
     # В сессии Фокуса дизлайк убирает из лайков картинку на фоне.
     if liked_mode; then
         src=$(cat "$STATE/override.src" 2>/dev/null)
-        case "$src" in "$POOL"/*) rm -f "${src:?}" ;; esac
+        case "$src" in "$POOL"/*|"$LIKED_MORE"/*) rm -f "${src:?}" ;; esac
         notify "дизлайк: убрал из лайков"
         liked_turn
         return
@@ -661,7 +667,7 @@ keep() {
     elif cp "$CURRENT" "$POOL/$id.png"; then
         # Теги картинки — для поиска похожих.
         tags "$id" >> "$LIKED_TAGS"
-        msg="лайк: $(ls "$POOL" | wc -l | tr -d ' ') в коллекции"
+        msg="лайк: $(liked_files | wc -l | tr -d ' ') в коллекции"
     else
         msg="не сохранилось: нет /Volumes/pr?"
     fi
